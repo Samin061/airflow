@@ -36,7 +36,7 @@ import uuid
 from collections.abc import Sequence
 from pathlib import Path
 from subprocess import PIPE, STDOUT, Popen
-from tempfile import NamedTemporaryFile, _TemporaryFileWrapper, gettempdir
+from tempfile import NamedTemporaryFile, _TemporaryFileWrapper, gettempdir, mkdtemp
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote_plus
 
@@ -1022,6 +1022,7 @@ class CloudSQLDatabaseHook(BaseHook):
         self.ssl_root_cert = ssl_root_cert
         self.ssl_secret_id = ssl_secret_id
         self._ssl_cert_temp_files: dict[str, _TemporaryFileWrapper] = {}
+        self._ssl_certs_dir: str | None = None
         # Port and socket path and db_hook are automatically generated
         self.sql_proxy_tcp_port = None
         self.sql_proxy_unique_path: str | None = None
@@ -1084,6 +1085,15 @@ class CloudSQLDatabaseHook(BaseHook):
             "Invalid secret format. Expected dictionary with keys: `sslcert`, `sslkey`, `sslrootcert`"
         )
 
+    def _get_ssl_certs_dir(self) -> str:
+        """Return the directory this hook writes its temporary certificate files to, creating it once."""
+        if self._ssl_certs_dir is None:
+            # mkdtemp picks an unpredictable name and creates the directory with mode 0o700. A fixed
+            # path under the temporary directory could be pre-created by any other local user, who
+            # would then own the directory holding the certificates the database connection trusts.
+            self._ssl_certs_dir = mkdtemp(prefix="airflow_cloud_sql_ssl_")
+        return self._ssl_certs_dir
+
     def _set_temporary_ssl_file(
         self, cert_name: str, cert_path: str | None = None, cert_value: str | None = None
     ) -> str | None:
@@ -1110,9 +1120,7 @@ class CloudSQLDatabaseHook(BaseHook):
             self.log.info("Neither cert path and cert value provided. Nothing to save.")
             return None
 
-        certs_folder = "/tmp/certs/"
-        Path(certs_folder).mkdir(parents=True, exist_ok=True)
-        _temp_file = NamedTemporaryFile(mode="w+b", prefix=certs_folder)
+        _temp_file = NamedTemporaryFile(mode="w+b", dir=self._get_ssl_certs_dir())
         if cert_path:
             with open(cert_path, "rb") as cert_file:
                 _temp_file.write(cert_file.read())

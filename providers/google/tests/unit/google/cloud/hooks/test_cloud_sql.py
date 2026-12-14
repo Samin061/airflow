@@ -1580,7 +1580,7 @@ class TestCloudSqlDatabaseHook:
         actual_path = hook._set_temporary_ssl_file(cert_name=cert_name, cert_path=source_cert_path)
 
         assert actual_path == expected_file_name
-        mock_named_temporary_file.assert_called_once_with(mode="w+b", prefix="/tmp/certs/")
+        mock_named_temporary_file.assert_called_once_with(mode="w+b", dir=hook._ssl_certs_dir)
         mock_open_file.assert_has_calls([call(source_cert_path, "rb")])
         mock_named_temporary_file.return_value.write.assert_called_once_with("test-data")
         mock_named_temporary_file.return_value.flush.assert_called_once()
@@ -1609,7 +1609,7 @@ class TestCloudSqlDatabaseHook:
         actual_path = hook._set_temporary_ssl_file(cert_name=cert_name, cert_value=cert_value)
 
         assert actual_path == expected_file_name
-        mock_named_temporary_file.assert_called_once_with(mode="w+b", prefix="/tmp/certs/")
+        mock_named_temporary_file.assert_called_once_with(mode="w+b", dir=hook._ssl_certs_dir)
         mock_named_temporary_file.return_value.write.assert_called_once_with(cert_value.encode("ascii"))
         mock_named_temporary_file.return_value.flush.assert_called_once()
 
@@ -1644,6 +1644,27 @@ class TestCloudSqlDatabaseHook:
         assert not mock_named_temporary_file.called
         assert not mock_named_temporary_file.return_value.write.called
         assert not mock_named_temporary_file.return_value.flush.called
+
+    @mock.patch(HOOK_STR.format("CloudSQLDatabaseHook.get_connection"))
+    def test_set_temporary_ssl_file_writes_to_a_private_directory(self, mock_get_connection):
+        mock_get_connection.return_value = mock.MagicMock(
+            extra_dejson={
+                "database_type": "postgres",
+                "location": "test",
+                "instance": "instance",
+            }
+        )
+
+        hook = CloudSQLDatabaseHook()
+        first_hook_path = hook._set_temporary_ssl_file(cert_name="sslkey", cert_value="cert-value")
+        second_hook_path = CloudSQLDatabaseHook()._set_temporary_ssl_file(
+            cert_name="sslkey", cert_value="cert-value"
+        )
+
+        certs_dir = Path(first_hook_path).parent
+        assert certs_dir.parent == Path(tempfile.gettempdir())
+        assert certs_dir.name.startswith("airflow_cloud_sql_ssl_")
+        assert certs_dir != Path(second_hook_path).parent
 
     @pytest.mark.parametrize("cert_name", ["sslcert", "sslkey", "sslrootcert"])
     @mock.patch(HOOK_STR.format("NamedTemporaryFile"))
